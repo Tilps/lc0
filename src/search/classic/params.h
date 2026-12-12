@@ -162,6 +162,9 @@ class BaseSearchParams {
   float GetGarbageCollectionDelay() const {
     return kGarbageCollectionDelay;
   }
+  float GetSoftBackupBeta() const { return kSoftBackupBeta; }
+  float GetRootReadoutQWeight() const { return kRootReadoutQWeight; }
+  float GetRootReadoutLcbK() const { return kRootReadoutLcbK; }
 
   // Search parameter IDs.
   static const OptionId kMiniBatchSizeId;
@@ -231,6 +234,9 @@ class BaseSearchParams {
   static const OptionId kUCIRatingAdvId;
   static const OptionId kSearchSpinBackoffId;
   static const OptionId kGarbageCollectionDelayId;
+  static const OptionId kSoftBackupBetaId;
+  static const OptionId kRootReadoutQWeightId;
+  static const OptionId kRootReadoutLcbKId;
 
  protected:
   const OptionsDict& options_;
@@ -290,6 +296,9 @@ class BaseSearchParams {
   const float kMaxCollisionVisitsScalingPower;
   const bool kSearchSpinBackoff;
   const float kGarbageCollectionDelay;
+  const float kSoftBackupBeta;
+  const float kRootReadoutQWeight;
+  const float kRootReadoutLcbK;
 };
 
 class SearchParams : public BaseSearchParams {

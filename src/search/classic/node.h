@@ -166,6 +166,7 @@ class Node {
   // Returns n = n_if_flight.
   int GetNStarted() const { return n_ + n_in_flight_; }
   float GetQ(float draw_score) const { return wl_ + draw_score * d_; }
+  void RecomputeSoftBackup(float soft_beta);
   // Returns node eval, i.e. average subtree V for non-terminal node and -1/0/1
   // for terminal nodes.
   float GetWL() const { return wl_; }
@@ -311,6 +312,10 @@ class Node {
   // but not finished). This value is added to n during selection which node
   // to pick in MCTS, and also when selecting the best move.
   uint32_t n_in_flight_ = 0;
+
+  // Initial leaf neural-network evaluation (parent POV) used as weight-1 anchor
+  // by Boltzmann soft-minimax backup. Fits in existing 4-byte tail padding.
+  float v0_ = 0.0f;
 
   // 2 byte fields.
   // Index of this node is parent's edge list.

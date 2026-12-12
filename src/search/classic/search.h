@@ -176,8 +176,21 @@ class Search {
   std::atomic<int> tb_hits_{0};
   const MoveList root_move_filter_;
 
+  // Computes the running WL standard deviation for a visited root child.
+  float GetRootEdgeWLStd(uint16_t idx) const REQUIRES_SHARED(nodes_mutex_) {
+    if (idx < root_wl_n_.size() && root_wl_n_[idx] > 1) {
+      const float m = root_wl_mean_[idx];
+      const float var = root_wl_sq_[idx] - m * m;
+      if (var > 0.0f) return std::sqrt(var);
+    }
+    return 0.0f;
+  }
+
   mutable SharedMutex nodes_mutex_;
   EdgeAndNode current_best_edge_ GUARDED_BY(nodes_mutex_);
+  std::vector<float> root_wl_mean_ GUARDED_BY(nodes_mutex_);
+  std::vector<float> root_wl_sq_ GUARDED_BY(nodes_mutex_);
+  std::vector<uint32_t> root_wl_n_ GUARDED_BY(nodes_mutex_);
   Edge* last_outputted_info_edge_ GUARDED_BY(nodes_mutex_) = nullptr;
   ThinkingInfo last_outputted_uci_info_ GUARDED_BY(nodes_mutex_);
   int64_t total_playouts_ GUARDED_BY(nodes_mutex_) = 0;

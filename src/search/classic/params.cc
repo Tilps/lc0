@@ -529,6 +529,18 @@ const OptionId BaseSearchParams::kGarbageCollectionDelayId{
     "garbage-collection-delay", "GarbageCollectionDelay",
     "The percentage of expected move time until garbage collection start. "
     "Delay lets search find transpositions to freed search tree branches."};
+const OptionId BaseSearchParams::kSoftBackupBetaId{
+    "soft-backup-beta", "SoftBackupBeta",
+    "Inverse temperature beta for visit-weighted Boltzmann soft-minimax value "
+    "backup (w_c = N_c * exp(beta * (Q_c - Q_max))). Set to 0 to use standard "
+    "unweighted mean backup."};
+const OptionId BaseSearchParams::kRootReadoutQWeightId{
+    "root-readout-q-weight", "RootReadoutQWeight",
+    "Weight on LCB-adjusted Q in root move selection: log(N + 0.5) + w * "
+    "(Q - k * std / sqrt(N)). Set to 0 to use standard largest-N selection."};
+const OptionId BaseSearchParams::kRootReadoutLcbKId{
+    "root-readout-lcb-k", "RootReadoutLcbK",
+    "Uncertainty penalty factor k in root Q-LCB move selection."};
 
 const OptionId SearchParams::kMaxPrefetchBatchId{
     "max-prefetch", "MaxPrefetch",
@@ -631,6 +643,9 @@ void BaseSearchParams::Populate(OptionsParser* options) {
   options->Add<FloatOption>(kUCIRatingAdvId, -10000.0f, 10000.0f) = 0.0f;
   options->Add<BoolOption>(kSearchSpinBackoffId) = false;
   options->Add<FloatOption>(kGarbageCollectionDelayId, 0.0f, 100.0f) = 10.0f;
+  options->Add<FloatOption>(kSoftBackupBetaId, 0.0f, 100.0f) = 4.0f;
+  options->Add<FloatOption>(kRootReadoutQWeightId, 0.0f, 100.0f) = 10.0f;
+  options->Add<FloatOption>(kRootReadoutLcbKId, 0.0f, 10.0f) = 0.7f;
 }
 
 void SearchParams::Populate(OptionsParser* options) {
@@ -725,7 +740,10 @@ BaseSearchParams::BaseSearchParams(const OptionsDict& options)
       kMaxCollisionVisitsScalingPower(
           options.Get<float>(kMaxCollisionVisitsScalingPowerId)),
       kSearchSpinBackoff(options_.Get<bool>(kSearchSpinBackoffId)),
-      kGarbageCollectionDelay(options_.Get<float>(kGarbageCollectionDelayId)) {}
+      kGarbageCollectionDelay(options_.Get<float>(kGarbageCollectionDelayId)),
+      kSoftBackupBeta(options.Get<float>(kSoftBackupBetaId)),
+      kRootReadoutQWeight(options.Get<float>(kRootReadoutQWeightId)),
+      kRootReadoutLcbK(options.Get<float>(kRootReadoutLcbKId)) {}
 
 SearchParams::SearchParams(const OptionsDict& options)
     : BaseSearchParams(options),

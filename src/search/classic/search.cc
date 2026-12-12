@@ -750,9 +750,13 @@ std::vector<EdgeAndNode> Search::GetBestChildrenNoTemperature(Node* parent,
   const auto middle = (static_cast<int>(edges.size()) > count)
                           ? edges.begin() + count
                           : edges.end();
+  const float ro_q_w = params_.GetRootReadoutQWeight();
+  const float ro_lcb_k = params_.GetRootReadoutLcbK();
+  const bool use_ro_q = (depth == 0 && ro_q_w > 0.0f);
   std::partial_sort(
       edges.begin(), middle, edges.end(),
-      [draw_score](const auto& a, const auto& b) {
+      [this, draw_score, use_ro_q, ro_q_w, ro_lcb_k](const auto& a,
+                                                     const auto& b) {
         // The function returns "true" when a is preferred to b.
 
         // Lists edge types from less desirable to more desirable.
@@ -783,8 +787,25 @@ std::vector<EdgeAndNode> Search::GetBestChildrenNoTemperature(Node* parent,
         const auto b_rank = GetEdgeRank(b);
         if (a_rank != b_rank) return a_rank > b_rank;
 
-        // Neither is terminal, use standard rule.
+        // Neither is terminal, use smooth Q-LCB root readout when enabled,
+        // otherwise standard largest-N rule.
         if (a_rank == kNonTerminal) {
+          if (use_ro_q && a.GetN() > 0 && b.GetN() > 0) {
+            auto score_edge = [this, draw_score, ro_q_w,
+                               ro_lcb_k](const EdgeAndNode& e) {
+              const float n = static_cast<float>(e.GetN());
+              const float q = e.GetQ(0.0f, draw_score);
+              const float std_wl =
+                  (ro_lcb_k > 0.0f && e.node())
+                      ? GetRootEdgeWLStd(e.node()->Index())
+                      : 0.0f;
+              const float lcb = q - ro_lcb_k * std_wl / std::sqrt(n);
+              return std::log(n + 0.5f) + ro_q_w * lcb;
+            };
+            const float sa = score_edge(a);
+            const float sb = score_edge(b);
+            if (sa != sb) return sa > sb;
+          }
           // Prefer largest playouts then eval then prior.
           if (a.GetN() != b.GetN()) return a.GetN() > b.GetN();
           // Default doesn't matter here so long as they are the same as either
@@ -935,6 +956,7 @@ void Search::PopulateCommonIterationStats(IterationStats* stats) {
   stats->may_resign = true;
   stats->num_losing_edges = 0;
   stats->time_usage_hint_ = IterationStats::TimeUsageHint::kNormal;
+  stats->suppress_smart_pruning = false;
   stats->mate_depth = std::numeric_limits<int>::max();
 
   // If root node hasn't finished first visit, none of this code is safe.
@@ -942,6 +964,8 @@ void Search::PopulateCommonIterationStats(IterationStats* stats) {
     const auto draw_score = GetDrawScore(true);
     const float fpu =
         GetFpu(params_, root_node_, /* is_root_node */ true, draw_score);
+    const float ro_q_w = params_.GetRootReadoutQWeight();
+    const float ro_lcb_k = params_.GetRootReadoutLcbK();
     float max_q_plus_m = -1000;
     uint64_t max_n = 0;
     bool max_n_has_max_q_plus_m = true;
@@ -984,6 +1008,36 @@ void Search::PopulateCommonIterationStats(IterationStats* stats) {
     }
     if (!max_n_has_max_q_plus_m) {
       stats->time_usage_hint_ = IterationStats::TimeUsageHint::kNeedMoreTime;
+    }
+    if (ro_q_w > 0.0f) {
+      // With Q-LCB root readout, only allow SmartPruning early stop when the
+      // visit leader is also the clear Q-LCB readout leader.
+      const float root_draw_score = GetDrawScore(false);
+      float best_ro = -1e9f;
+      float second_ro = -1e9f;
+      uint64_t best_ro_n = 0;
+      for (const auto& edge : root_node_->Edges()) {
+        const auto n = edge.GetN();
+        if (n == 0) continue;
+        const float q = edge.GetQ(0.0f, root_draw_score);
+        const float std_wl =
+            (ro_lcb_k > 0.0f && edge.node())
+                ? GetRootEdgeWLStd(edge.node()->Index())
+                : 0.0f;
+        const float nf = static_cast<float>(n);
+        const float s =
+            std::log(nf + 0.5f) + ro_q_w * (q - ro_lcb_k * std_wl / std::sqrt(nf));
+        if (s > best_ro) {
+          second_ro = best_ro;
+          best_ro = s;
+          best_ro_n = n;
+        } else if (s > second_ro) {
+          second_ro = s;
+        }
+      }
+      if (best_ro_n != max_n || (second_ro > -1e8f && (best_ro - second_ro) < 1.2f)) {
+        stats->suppress_smart_pruning = true;
+      }
     }
   }
 }
@@ -1706,6 +1760,7 @@ void SearchWorker::PickNodesToExtendTask(
       const float cpuct = ComputeCpuct(params_, node->GetN(), is_root_node);
       const float puct_mult =
           cpuct * std::sqrt(std::max(node->GetChildrenVisits(), 1u));
+      const bool use_ro_q = (params_.GetRootReadoutQWeight() > 0.0f);
       int cache_filled_idx = -1;
       while (cur_limit > 0) {
         // Perform UCT for current node.
@@ -1738,7 +1793,7 @@ void SearchWorker::PickNodesToExtendTask(
             // best_move_node_ could have changed since best_node_n was
             // retrieved. To ensure we have at least one node to expand, always
             // include current best node.
-            if (cur_iters[idx] != search_->current_best_edge_ &&
+            if (!use_ro_q && cur_iters[idx] != search_->current_best_edge_ &&
                 latest_time_manager_hints_.GetEstimatedRemainingPlayouts() <
                     best_node_n - cur_iters[idx].GetN()) {
               continue;
@@ -2224,6 +2279,9 @@ void SearchWorker::DoBackupUpdateSingleNode(
   float m_delta = 0.0f;
   uint32_t solid_threshold =
       static_cast<uint32_t>(params_.GetSolidTreeThreshold());
+  const float soft_beta = params_.GetSoftBackupBeta();
+  const bool use_ro_q = (params_.GetRootReadoutQWeight() > 0.0f);
+  const bool track_root_std = (use_ro_q && params_.GetRootReadoutLcbK() > 0.0f);
   for (Node *n = node, *p; n != search_->root_node_->GetParent(); n = p) {
     p = n->GetParent();
 
@@ -2237,6 +2295,26 @@ void SearchWorker::DoBackupUpdateSingleNode(
     n->FinalizeScoreUpdate(v, d, m, node_to_process.multivisit);
     if (n_to_fix > 0 && !n->IsTerminal()) {
       n->AdjustForTerminal(v_delta, d_delta, m_delta, n_to_fix);
+    }
+    if (soft_beta > 0.0f) {
+      n->RecomputeSoftBackup(soft_beta);
+    }
+    if (track_root_std && p == search_->root_node_) {
+      const uint16_t idx = n->Index();
+      if (idx >= search_->root_wl_n_.size()) {
+        const size_t sz = std::max<size_t>(search_->root_node_->GetNumEdges(),
+                                           idx + 1);
+        search_->root_wl_mean_.resize(sz, 0.0f);
+        search_->root_wl_sq_.resize(sz, 0.0f);
+        search_->root_wl_n_.resize(sz, 0);
+      }
+      const uint32_t mv = static_cast<uint32_t>(node_to_process.multivisit);
+      const uint32_t new_n = search_->root_wl_n_[idx] + mv;
+      search_->root_wl_mean_[idx] +=
+          mv * (v - search_->root_wl_mean_[idx]) / new_n;
+      search_->root_wl_sq_[idx] +=
+          mv * (v * v - search_->root_wl_sq_[idx]) / new_n;
+      search_->root_wl_n_[idx] = new_n;
     }
     if (n->GetN() >= solid_threshold) {
       if (n->MakeSolid() && n == search_->root_node_) {
@@ -2270,9 +2348,9 @@ void SearchWorker::DoBackupUpdateSingleNode(
     // just became that way and could be a candidate for changing the current
     // best edge. Otherwise a visit can only change best edge if its to an edge
     // that isn't already the best and the new n is equal or greater to the old
-    // n.
+    // n (or any root backup when Q-LCB root readout is enabled).
     if (p == search_->root_node_ &&
-        ((old_update_parent_bounds && n->IsTerminal()) ||
+        ((old_update_parent_bounds && n->IsTerminal()) || use_ro_q ||
          (n != search_->current_best_edge_.node() &&
           search_->current_best_edge_.GetN() <= n->GetN()))) {
       search_->current_best_edge_ =

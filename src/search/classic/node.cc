@@ -354,6 +354,7 @@ bool Node::TryStartScoreUpdate() {
 void Node::CancelScoreUpdate(int multivisit) { n_in_flight_ -= multivisit; }
 
 void Node::FinalizeScoreUpdate(float v, float d, float m, int multivisit) {
+  if (n_ == 0) v0_ = v;
   // Recompute Q.
   wl_ += multivisit * (v - wl_) / (n_ + multivisit);
   d_ += multivisit * (d - d_) / (n_ + multivisit);
@@ -363,6 +364,28 @@ void Node::FinalizeScoreUpdate(float v, float d, float m, int multivisit) {
   n_ += multivisit;
   // Decrement virtual loss.
   n_in_flight_ -= multivisit;
+}
+
+void Node::RecomputeSoftBackup(float soft_beta) {
+  if (IsTerminal() || n_ <= 1) return;
+  float q_best_stm = -2.0f;
+  int n_vis = 0;
+  for (Node* child : VisitedNodes()) {
+    const float qc = child->GetWL();  // Already from this node's side-to-move POV.
+    if (qc > q_best_stm) q_best_stm = qc;
+    n_vis++;
+  }
+  if (n_vis == 0) return;
+  float w_sum = 1.0f;
+  float q_sum = -v0_;  // Own leaf eval converted to side-to-move POV.
+  for (Node* child : VisitedNodes()) {
+    const float qc = child->GetWL();
+    const float w = static_cast<float>(child->GetN()) *
+                    std::exp(soft_beta * (qc - q_best_stm));
+    w_sum += w;
+    q_sum += w * qc;
+  }
+  wl_ = -(q_sum / w_sum);  // Convert back to parent's POV matching wl_.
 }
 
 void Node::AdjustForTerminal(float v, float d, float m, int multivisit) {

@@ -251,7 +251,8 @@ bool SmartPruningStopper::ShouldStop(const IterationStats& stats,
     }
   }
 
-  if (remaining_playouts < (largest_n - second_largest_n)) {
+  if (!stats.suppress_smart_pruning &&
+      remaining_playouts < (largest_n - second_largest_n)) {
     LOGFILE << std::fixed << remaining_playouts
             << " playouts remaining. Best move has " << largest_n
             << " visits, second best -- " << second_largest_n
