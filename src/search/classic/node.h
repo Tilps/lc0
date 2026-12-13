@@ -169,6 +169,7 @@ class Node {
   // Returns node eval, i.e. average subtree V for non-terminal node and -1/0/1
   // for terminal nodes.
   float GetWL() const { return wl_; }
+  float GetWLSq() const { return wl_sq_; }
   float GetD() const { return d_; }
   float GetM() const { return m_; }
 
@@ -311,6 +312,10 @@ class Node {
   // but not finished). This value is added to n during selection which node
   // to pick in MCTS, and also when selecting the best move.
   uint32_t n_in_flight_ = 0;
+
+  // Running mean of squared backed-up WL values for empirical-Bernstein PUCT-V.
+  // Fits in existing 4-byte tail padding (sizeof(Node) == 64 unchanged).
+  float wl_sq_ = 0.0f;
 
   // 2 byte fields.
   // Index of this node is parent's edge list.

@@ -1747,8 +1747,10 @@ void SearchWorker::PickNodesToExtendTask(
       // Cache all constant UCT parameters.
 
       int max_needed = node->GetNumEdges();
+      std::array<float, 256> current_p_mult;
       for (int i = 0; i < max_needed; i++) {
         current_util[i] = std::numeric_limits<float>::lowest();
+        current_p_mult[i] = 1.0f;
       }
       // Root depth is 1 here, while for GetDrawScore() it's 0-based, that's why
       // the weirdness.
@@ -1756,11 +1758,24 @@ void SearchWorker::PickNodesToExtendTask(
           (full_path.size() % 2 == 0) ? odd_draw_score : even_draw_score;
       m_evaluator.SetParent(node);
       float visited_pol = 0.0f;
+      const float puct_var_w = params_.GetPuctVarianceWeight();
       for (Node* child : node->VisitedNodes()) {
         int index = child->Index();
         visited_pol += child->GetP();
         float q = child->GetQ(draw_score);
         current_util[index] = q + m_evaluator.GetMUtility(child, q);
+        if (puct_var_w > 0.0f) {
+          const float cn = static_cast<float>(child->GetN());
+          const float wl = static_cast<float>(child->GetWL());
+          const float wl_sq = (child->GetLowNode() && !child->IsTerminal())
+                                  ? child->GetLowNode()->GetWLSq()
+                                  : (wl * wl);
+          const float var = std::max(0.0f, wl_sq - wl * wl);
+          const float eff_std =
+              std::sqrt((cn * var + 16.0f * 0.04f) / (cn + 16.0f));
+          current_p_mult[index] = std::clamp(
+              1.0f + puct_var_w * (eff_std * 5.0f - 1.0f), 0.5f, 2.0f);
+        }
       }
       const float fpu =
           GetFpu(params_, node, is_root_node, draw_score, visited_pol);
@@ -1799,8 +1814,9 @@ void SearchWorker::PickNodesToExtendTask(
           int nstarted = current_nstarted[idx];
           const float util = current_util[idx];
           if (idx > cache_filled_idx) {
-            current_score[idx] =
-                cur_iters[idx].GetP() * puct_mult / (1 + nstarted) + util;
+            current_score[idx] = cur_iters[idx].GetP() * current_p_mult[idx] *
+                                     puct_mult / (1 + nstarted) +
+                                 util;
             cache_filled_idx++;
           }
           if (is_root_node) {
@@ -1848,7 +1864,9 @@ void SearchWorker::PickNodesToExtendTask(
           if (best_without_u < second_best) {
             const auto n1 = current_nstarted[best_idx] + 1;
             estimated_visits_to_change_best = static_cast<int>(
-                std::max(1.0f, std::min(cur_iters[best_idx].GetP() * puct_mult /
+                std::max(1.0f, std::min(cur_iters[best_idx].GetP() *
+                                                current_p_mult[best_idx] *
+                                                puct_mult /
                                                 (second_best - best_without_u) -
                                             n1 + 1,
                                         1e9f)));
@@ -1877,9 +1895,10 @@ void SearchWorker::PickNodesToExtendTask(
           Node* child_node = best_edge.GetOrSpawnNode(/* parent */ node);
           child_node->IncrementNInFlight(new_visits);
           current_nstarted[best_idx] += new_visits;
-          current_score[best_idx] = cur_iters[best_idx].GetP() * puct_mult /
-                                        (1 + current_nstarted[best_idx]) +
-                                    current_util[best_idx];
+          current_score[best_idx] =
+              cur_iters[best_idx].GetP() * current_p_mult[best_idx] *
+                  puct_mult / (1 + current_nstarted[best_idx]) +
+              current_util[best_idx];
           continue;
         }
 
@@ -1900,9 +1919,10 @@ void SearchWorker::PickNodesToExtendTask(
             child_node->IncrementNInFlight(new_visits);
             current_nstarted[best_idx] += new_visits;
           }
-          current_score[best_idx] = cur_iters[best_idx].GetP() * puct_mult /
-                                        (1 + current_nstarted[best_idx]) +
-                                    current_util[best_idx];
+          current_score[best_idx] =
+              cur_iters[best_idx].GetP() * current_p_mult[best_idx] *
+                  puct_mult / (1 + current_nstarted[best_idx]) +
+              current_util[best_idx];
         } else {
           // We found a collision. Remaining visits go here.
           visits_to_perform[best_idx] += cur_limit;

@@ -492,6 +492,7 @@ class LowNode {
       : wl_(p.wl_),
         d_(p.d_),
         m_(p.m_),
+        wl_sq_(p.wl_sq_),
         num_edges_(p.num_edges_),
         terminal_type_(Terminal::NonTerminal),
         lower_bound_(GameResult::BLACK_WON),
@@ -531,6 +532,7 @@ class LowNode {
     wl_ = eval->q;
     d_ = eval->d;
     m_ = eval->m;
+    wl_sq_ = static_cast<float>(eval->q * eval->q);
 
     assert(WLDMInvariantsHold());
   }
@@ -549,6 +551,7 @@ class LowNode {
   float GetWL() const { return wl_; }
   float GetD() const { return d_; }
   float GetM() const { return m_; }
+  float GetWLSq() const { return wl_sq_; }
 
   // Returns whether the node is known to be draw/loss/win.
   bool IsTerminal() const { return terminal_type_ != Terminal::NonTerminal; }
@@ -646,6 +649,8 @@ class LowNode {
   // 4 byte fields.
   // Estimated remaining plies.
   float m_ = 0.0f;
+  // Running mean of squared backed-up WL values for empirical-Bernstein PUCT-V.
+  float wl_sq_ = 0.0f;
   // How many completed visits this node had.
   uint32_t n_ = 0;
 

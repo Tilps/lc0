@@ -222,6 +222,7 @@ void LowNode::MakeTerminal(GameResult result, float plies_left, Terminal type) {
     wl_ = -1.0f;
     d_ = 0.0f;
   }
+  wl_sq_ = static_cast<float>(wl_ * wl_);
 
   assert(WLDMInvariantsHold());
 }
@@ -237,6 +238,7 @@ void LowNode::MakeNotTerminal(const Node* node) {
   wl_ = 0.0;
   d_ = 0.0;
   m_ = 0.0;
+  wl_sq_ = 0.0f;
 
   // Include children too.
   if (node->GetNumEdges() > 0) {
@@ -256,6 +258,7 @@ void LowNode::MakeNotTerminal(const Node* node) {
     wl_ /= n_;
     d_ /= n_;
     m_ /= n_;
+    wl_sq_ = static_cast<float>(wl_ * wl_);
   }
 
   assert(WLDMInvariantsHold());
@@ -350,6 +353,8 @@ void LowNode::FinalizeScoreUpdate(float v, float d, float m,
   wl_ += multivisit * (v - wl_) / (n_ + multivisit);
   d_ += multivisit * (d - d_) / (n_ + multivisit);
   m_ += multivisit * (m - m_) / (n_ + multivisit);
+  wl_sq_ +=
+      static_cast<float>(multivisit) * (v * v - wl_sq_) / (n_ + multivisit);
 
   assert(WLDMInvariantsHold());
 

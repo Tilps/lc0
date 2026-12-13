@@ -1689,11 +1689,22 @@ void SearchWorker::PickNodesToExtendTask(
                                    : even_draw_score;
       m_evaluator.SetParent(node);
       float visited_pol = 0.0f;
+      const float puct_var_w = params_.GetPuctVarianceWeight();
       for (Node* child : node->VisitedNodes()) {
         int index = child->Index();
         visited_pol += current_pol[index];
         float q = child->GetQ(draw_score);
         current_util[index] = q + m_evaluator.GetMUtility(child, q);
+        if (puct_var_w > 0.0f) {
+          const float cn = static_cast<float>(child->GetN());
+          const float wl = child->GetWL();
+          const float var = std::max(0.0f, child->GetWLSq() - wl * wl);
+          const float eff_std =
+              std::sqrt((cn * var + 16.0f * 0.04f) / (cn + 16.0f));
+          const float mult = std::clamp(
+              1.0f + puct_var_w * (eff_std * 5.0f - 1.0f), 0.5f, 2.0f);
+          current_pol[index] *= mult;
+        }
       }
       const float fpu =
           GetFpu(params_, node, is_root_node, draw_score, visited_pol);

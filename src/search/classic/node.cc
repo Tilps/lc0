@@ -314,6 +314,7 @@ void Node::MakeTerminal(GameResult result, float plies_left, Terminal type) {
     // comparable to another non-loss choice. Force this by clearing the policy.
     if (GetParent() != nullptr) GetOwnEdge()->SetP(0.0f);
   }
+  wl_sq_ = wl_ * wl_;
 }
 
 void Node::MakeNotTerminal() {
@@ -323,6 +324,7 @@ void Node::MakeNotTerminal() {
   // If we have edges, we've been extended (1 visit), so include children too.
   if (edges_) {
     n_++;
+    wl_sq_ = wl_ * wl_;
     for (const auto& child : Edges()) {
       const auto n = child.GetN();
       if (n > 0) {
@@ -331,12 +333,14 @@ void Node::MakeNotTerminal() {
         // Default values don't matter as n is > 0.
         wl_ += -child.GetWL(0.0f) * n;
         d_ += child.GetD(0.0f) * n;
+        wl_sq_ += child.node()->GetWLSq() * n;
       }
     }
 
     // Recompute with current eval (instead of network's) and children's eval.
     wl_ /= n_;
     d_ /= n_;
+    wl_sq_ /= n_;
   }
 }
 
@@ -355,9 +359,11 @@ void Node::CancelScoreUpdate(int multivisit) { n_in_flight_ -= multivisit; }
 
 void Node::FinalizeScoreUpdate(float v, float d, float m, int multivisit) {
   // Recompute Q.
-  wl_ += multivisit * (v - wl_) / (n_ + multivisit);
-  d_ += multivisit * (d - d_) / (n_ + multivisit);
-  m_ += multivisit * (m - m_) / (n_ + multivisit);
+  const float inv_n = static_cast<float>(multivisit) / (n_ + multivisit);
+  wl_ += (v - wl_) * inv_n;
+  d_ += (d - d_) * inv_n;
+  m_ += (m - m_) * inv_n;
+  wl_sq_ += (v * v - wl_sq_) * inv_n;
 
   // Increment N.
   n_ += multivisit;
@@ -378,12 +384,15 @@ void Node::RevertTerminalVisits(float v, float d, float m, int multivisit) {
   if (n_new <= 0) {
     // If n_new == 0, reset all relevant values to 0.
     wl_ = 0.0;
+    wl_sq_ = 0.0f;
     d_ = 1.0;
     m_ = 0.0;
     n_ = 0;
   } else {
     // Recompute Q and M.
     wl_ -= multivisit * (v - wl_) / n_new;
+    wl_sq_ = std::clamp(wl_sq_ - multivisit * (v * v - wl_sq_) / n_new, 0.0f,
+                        1.0f);
     d_ -= multivisit * (d - d_) / n_new;
     m_ -= multivisit * (m - m_) / n_new;
     // Decrement N.
