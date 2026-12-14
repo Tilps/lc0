@@ -27,9 +27,12 @@
 
 #include "search/classic/stoppers/legacy.h"
 
+#include <algorithm>
 #include <cmath>
+#include <vector>
 
 #include "search/classic/stoppers/stoppers.h"
+#include "utils/mutex.h"
 
 namespace lczero {
 namespace classic {
@@ -56,14 +59,206 @@ namespace {
 
 class LegacyStopper : public TimeLimitStopper {
  public:
-  LegacyStopper(int64_t deadline_ms, int64_t* time_piggy_bank)
-      : TimeLimitStopper(deadline_ms), time_piggy_bank_(time_piggy_bank) {}
+  LegacyStopper(int64_t deadline_ms, int64_t* time_piggy_bank,
+                double* ema_nps = nullptr)
+      : TimeLimitStopper(deadline_ms),
+        time_piggy_bank_(time_piggy_bank),
+        ema_nps_(ema_nps) {}
   virtual void OnSearchDone(const IterationStats& stats) override {
-    *time_piggy_bank_ += GetTimeLimitMs() - stats.time_since_movestart;
+    if (time_piggy_bank_) {
+      *time_piggy_bank_ += GetTimeLimitMs() - stats.time_since_movestart;
+    }
+    if (ema_nps_ && stats.nodes_since_movestart >= 256 &&
+        stats.time_since_movestart >= 40) {
+      const double move_nps =
+          1000.0 * stats.nodes_since_movestart / stats.time_since_movestart;
+      *ema_nps_ = (*ema_nps_ <= 0.0) ? move_nps
+                                     : (0.7 * (*ema_nps_) + 0.3 * move_nps);
+    }
   }
 
  private:
   int64_t* const time_piggy_bank_;
+  double* const ema_nps_;
+};
+
+// HyperPruning v3 (HPv3_IP_Minimal): Amortized Integral Pacing + SF19
+// regret-weighted dynamic target horizon + proportional STC tolerance.
+// 0 bytes per Node, root-edge-only stats.
+class HpV3LegacyStopper : public SearchStopper {
+ public:
+  HpV3LegacyStopper(int64_t hard_cap_ms, double fair_move_ms,
+                    double nom_target_base_ms, int ply, double* log_pace,
+                    double* ema_nps)
+      : hard_cap_ms_(hard_cap_ms),
+        fair_move_ms_(fair_move_ms),
+        nom_target_base_ms_(nom_target_base_ms),
+        eff_tol_ms_(std::min<int64_t>(
+            200, std::max<int64_t>(10, static_cast<int64_t>(0.25 * fair_move_ms)))),
+        ply_(ply),
+        log_pace_(log_pace),
+        ema_nps_(ema_nps) {}
+
+  bool ShouldStop(const IterationStats& stats, StoppersHints* hints) override {
+    if (stats.time_since_movestart >= hard_cap_ms_) {
+      LOGFILE << "Stopping search: Reached HPv3 hard cap (" << hard_cap_ms_
+              << "ms).";
+      return true;
+    }
+
+    double target_ms = std::min<double>(hard_cap_ms_, nom_target_base_ms_);
+    bool q_overturn = false;
+    {
+      Mutex::Lock lock(mutex_);
+      const size_t B = stats.edge_n.size();
+      if (B >= 2 && stats.edge_wl.size() == B && stats.edge_d.size() == B) {
+        if (prev_n_.size() != B) {
+          prev_n_.assign(B, 0);
+          prev_wl_.assign(B, 0.0f);
+          ema_h3_.assign(B, 0.0f);
+          ema_init_.assign(B, 0);
+        }
+        // Update batch-level exact harmonic EMA (order 3) from incremental mean.
+        for (size_t i = 0; i < B; ++i) {
+          const uint32_t n_cur = stats.edge_n[i];
+          const float q_cur = stats.edge_wl[i];
+          if (n_cur > 0) {
+            if (!ema_init_[i]) {
+              ema_h3_[i] = q_cur;
+              ema_init_[i] = 1;
+            } else if (n_cur > prev_n_[i]) {
+              const double dn = static_cast<double>(n_cur - prev_n_[i]);
+              const double v_batch = std::clamp(
+                  (static_cast<double>(n_cur) * q_cur -
+                   static_cast<double>(prev_n_[i]) * prev_wl_[i]) /
+                      dn,
+                  -1.0, 1.0);
+              const double alpha =
+                  std::min(1.0, 3.0 * dn / (static_cast<double>(n_cur) + 2.0));
+              ema_h3_[i] = static_cast<float>(
+                  ema_h3_[i] + alpha * (v_batch - ema_h3_[i]));
+            }
+            prev_n_[i] = n_cur;
+            prev_wl_[i] = q_cur;
+          }
+        }
+
+        // Top-2 root edges by N, plus best other Q among edges with N >= 4.
+        size_t idx0 = 0, idx1 = 1;
+        if (stats.edge_n[1] > stats.edge_n[0]) std::swap(idx0, idx1);
+        for (size_t i = 2; i < B; ++i) {
+          if (stats.edge_n[i] > stats.edge_n[idx0]) {
+            idx1 = idx0;
+            idx0 = i;
+          } else if (stats.edge_n[i] > stats.edge_n[idx1]) {
+            idx1 = i;
+          }
+        }
+        const uint32_t n1 = stats.edge_n[idx0];
+        const uint32_t n2 = stats.edge_n[idx1];
+        if (n1 > 0) {
+          if (init_best_idx_ < 0 && stats.nodes_since_movestart >= 64) {
+            init_best_idx_ = static_cast<int>(idx0);
+          } else if (init_best_idx_ >= 0 &&
+                     static_cast<int>(idx0) != init_best_idx_) {
+            leader_flipped_ = true;
+          }
+
+          const float q1 = stats.edge_wl[idx0];
+          const float d1 = stats.edge_d[idx0];
+          float best_other_q = stats.edge_wl[idx1];
+          for (size_t i = 0; i < B; ++i) {
+            if (i != idx0 && stats.edge_n[i] >= 4 &&
+                stats.edge_wl[i] > best_other_q) {
+              best_other_q = stats.edge_wl[i];
+            }
+          }
+          const float n_ratio =
+              static_cast<float>(n2) / std::max(1.0f, static_cast<float>(n1));
+          const float q_gap = q1 - best_other_q;
+          q_overturn =
+              (q_gap < -0.002f) ||
+              (ema_init_[idx0] && ema_init_[idx1] &&
+               ema_h3_[idx1] > ema_h3_[idx0] + 0.012f && n2 >= 16 &&
+               n_ratio > 0.15f);
+
+          float log_m = 0.0f;
+          log_m +=
+              0.75f * std::clamp((n_ratio - 0.30f) * 1.4f, -0.55f, 0.75f);
+          log_m +=
+              0.75f * std::clamp((0.035f - q_gap) / 0.08f, -0.75f, 0.55f);
+          if (leader_flipped_ && n_ratio > 0.20f) log_m += 0.20f;
+          if (q_overturn) log_m += 0.60f;
+          const float sh = (0.45f - d1) * 1.15f;
+          const float dec = std::max(0.0f, std::fabs(q1) - 0.45f) * 1.4f;
+          log_m += 0.65f * std::clamp(sh - dec, -0.75f, 0.45f);
+          const float mid =
+              std::exp(-std::pow((static_cast<float>(ply_) - 56.0f) / 22.0f,
+                                 2.0f));
+          log_m += 0.30f * (mid - 0.50f);
+
+          const float diff_mult = std::clamp(std::exp(log_m), 0.30f, 2.80f);
+          target_ms = std::min<double>(hard_cap_ms_,
+                                       nom_target_base_ms_ * diff_mult);
+        }
+      }
+    }
+
+    const int64_t rem_ms = std::max<int64_t>(
+        0, static_cast<int64_t>(target_ms) - stats.time_since_movestart);
+    hints->UpdateEstimatedRemainingTimeMs(rem_ms);
+    hints->UpdateSmartPruningToleranceMs(eff_tol_ms_);
+    hints->UpdateSmartPruningMinNodes(256);
+    if (q_overturn) {
+      hints->UpdateSmartPruningFactorOverride(1.0f);
+    }
+    // Stabilize early STC NPS estimates using smoothed cross-move NPS prior.
+    if (ema_nps_ && *ema_nps_ > 0.0 && stats.time_since_movestart < 120 &&
+        stats.time_since_movestart > 0 && stats.nodes_since_movestart > 0) {
+      const double w_live =
+          std::clamp(stats.time_since_movestart / 120.0, 0.0, 1.0);
+      const double live_nps =
+          1000.0 * (stats.nodes_since_movestart + 300.0) /
+          std::max<double>(1.0, stats.time_since_movestart);
+      const double est_nps = w_live * live_nps + (1.0 - w_live) * (*ema_nps_);
+      hints->UpdateEstimatedNps(static_cast<float>(std::max(1.0, est_nps)));
+    }
+    return false;
+  }
+
+  void OnSearchDone(const IterationStats& stats) override {
+    if (log_pace_) {
+      const double ratio = std::clamp(
+          static_cast<double>(stats.time_since_movestart) /
+              std::max(10.0, fair_move_ms_),
+          0.10, 3.5);
+      *log_pace_ = std::clamp(*log_pace_ + 0.15 * (1.0 - ratio), -0.40, 1.85);
+    }
+    if (ema_nps_ && stats.nodes_since_movestart >= 256 &&
+        stats.time_since_movestart >= 40) {
+      const double move_nps =
+          1000.0 * stats.nodes_since_movestart / stats.time_since_movestart;
+      *ema_nps_ = (*ema_nps_ <= 0.0) ? move_nps
+                                     : (0.7 * (*ema_nps_) + 0.3 * move_nps);
+    }
+  }
+
+ private:
+  const int64_t hard_cap_ms_;
+  const double fair_move_ms_;
+  const double nom_target_base_ms_;
+  const int64_t eff_tol_ms_;
+  const int ply_;
+  double* const log_pace_;
+  double* const ema_nps_;
+
+  Mutex mutex_;
+  std::vector<uint32_t> prev_n_ GUARDED_BY(mutex_);
+  std::vector<float> prev_wl_ GUARDED_BY(mutex_);
+  std::vector<float> ema_h3_ GUARDED_BY(mutex_);
+  std::vector<uint8_t> ema_init_ GUARDED_BY(mutex_);
+  int init_best_idx_ GUARDED_BY(mutex_) = -1;
+  bool leader_flipped_ GUARDED_BY(mutex_) = false;
 };
 
 class LegacyTimeManager : public TimeManager {
@@ -76,7 +271,8 @@ class LegacyTimeManager : public TimeManager {
         time_curve_steepness_(params.GetOrDefault<float>("steepness", 7.0f)),
         spend_saved_time_(params.GetOrDefault<float>("immediate-use", 1.0f)),
         first_move_bonus_(params.GetOrDefault<float>("first-move-bonus", 1.8f)),
-        book_ply_bonus_(params.GetOrDefault<float>("book-ply-bonus", 0.25f)) {}
+        book_ply_bonus_(params.GetOrDefault<float>("book-ply-bonus", 0.25f)),
+        hpv3_(params.GetOrDefault<bool>("hpv3", true)) {}
   std::unique_ptr<SearchStopper> GetStopper(const GoParams& params,
                                             const Position& position,
                                             size_t /*total_memory*/,
@@ -92,9 +288,12 @@ class LegacyTimeManager : public TimeManager {
   // When starting a game from a book, add bonus time per ply of the book.
   const float first_move_bonus_;
   const float book_ply_bonus_;
+  const bool hpv3_;
   bool first_move_of_game_ = true;
   // No need to be atomic as only one thread will update it.
   int64_t time_spared_ms_ = 0;
+  double log_pace_ = 0.45;
+  double ema_nps_ = 0.0;
 };
 
 std::unique_ptr<SearchStopper> LegacyTimeManager::GetStopper(
@@ -123,6 +322,37 @@ std::unique_ptr<SearchStopper> LegacyTimeManager::GetStopper(
   // Total time, including increments, until time control.
   auto total_moves_time =
       std::max(0.0f, *time + increment * (movestogo - 1) - move_overhead_);
+
+  if (hpv3_) {
+    const double fair_move =
+        std::max<double>(10.0, total_moves_time / std::max(1.0f, movestogo));
+    const int64_t max_safe_budget =
+        std::max<int64_t>(15, *time - move_overhead_);
+    if (first_move_of_game_) {
+      first_move_of_game_ = false;
+      const double first_move_time =
+          fair_move * (1.0 + first_move_bonus_ +
+                       book_ply_bonus_ * std::min(12, position.GetGamePly()));
+      const int64_t deadline =
+          std::min<int64_t>(static_cast<int64_t>(first_move_time),
+                            max_safe_budget);
+      LOGFILE << "HPv3 Move 1 budgeted time: " << deadline << "ms. Remaining "
+              << *time << "ms(-" << move_overhead_ << "ms overhead)";
+      return std::make_unique<LegacyStopper>(deadline, nullptr, &ema_nps_);
+    }
+    const double nom_target_base = std::exp(log_pace_) * fair_move * slowmover_;
+    const double hard_cap_f = std::min<double>(
+        max_safe_budget,
+        std::min<double>(0.35 * max_safe_budget + increment,
+                         std::max(fair_move, nom_target_base * 2.80)));
+    const int64_t hard_cap = std::max<int64_t>(15, static_cast<int64_t>(hard_cap_f));
+    LOGFILE << "HPv3 fair_move=" << fair_move << "ms nom_target="
+            << nom_target_base << "ms hard_cap=" << hard_cap
+            << "ms log_pace=" << log_pace_;
+    return std::make_unique<HpV3LegacyStopper>(
+        hard_cap, fair_move, nom_target_base, position.GetGamePly(),
+        &log_pace_, &ema_nps_);
+  }
 
   // If there is time spared from previous searches, the `time_to_squander` part
   // of it will be used immediately, remove that from planning.
