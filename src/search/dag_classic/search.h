@@ -206,6 +206,17 @@ class Search {
   std::atomic<int> backend_waiting_counter_{0};
   std::atomic<int> thread_count_{0};
 
+  // Root-only per-edge stats for HPv3.5 (0 bytes per Node / LowNode).
+  struct RootHpEdge {
+    uint32_t n_new = 0;
+    float wl_mean = 0.0f;
+    float ema_fast = 0.0f;
+    float w_dw = 0.0f;
+    float wl_dw = 0.0f;
+  };
+  mutable Mutex root_hp_mutex_;
+  std::vector<RootHpEdge> root_hp_stats_ GUARDED_BY(root_hp_mutex_);
+
   std::unique_ptr<UciResponder> uci_responder_;
   ContemptMode contempt_mode_;
   friend class SearchWorker;

@@ -984,6 +984,12 @@ void Search::PopulateCommonIterationStats(classic::IterationStats* stats) {
   stats->batches_since_movestart = total_batches_;
   stats->average_depth = cum_depth_ / (total_playouts_ ? total_playouts_ : 1);
   stats->edge_n.clear();
+  stats->edge_wl.clear();
+  stats->edge_d.clear();
+  stats->edge_n_new.clear();
+  stats->edge_wl_mean.clear();
+  stats->edge_wl_dw.clear();
+  stats->edge_ema_fast.clear();
   stats->win_found = false;
   stats->may_resign = true;
   stats->num_losing_edges = 0;
@@ -1001,38 +1007,57 @@ void Search::PopulateCommonIterationStats(classic::IterationStats* stats) {
     const auto m_evaluator = backend_attributes_.has_mlh
                                  ? MEvaluator(params_, root_node_)
                                  : MEvaluator();
-    for (const auto& edge : root_node_->Edges()) {
-      const auto n = edge.GetN();
-      const auto q = edge.GetQ(fpu, draw_score);
-      const auto m = m_evaluator.GetMUtility(edge, q);
-      const auto q_plus_m = q + m;
-      stats->edge_n.push_back(n);
-      if (n > 0 && edge.IsTerminal() && edge.GetWL(0.0f) > 0.0f) {
-        stats->win_found = true;
-      }
-      if (n > 0 && edge.IsTerminal() && edge.GetWL(0.0f) < 0.0f) {
-        stats->num_losing_edges += 1;
-      }
-      if (n > 0 && edge.IsTerminal() && edge.GetWL(0.0f) == 1.0f &&
-          !edge.IsTbTerminal()) {
-        stats->mate_depth =
-            std::min(stats->mate_depth,
-                     static_cast<int>(std::round(edge.GetM(0.0f))) / 2 + 1);
-      }
+    {
+      Mutex::Lock hp_lock(root_hp_mutex_);
+      for (const auto& edge : root_node_->Edges()) {
+        const auto n = edge.GetN();
+        const auto q = edge.GetQ(fpu, draw_score);
+        const auto m = m_evaluator.GetMUtility(edge, q);
+        const auto q_plus_m = q + m;
+        stats->edge_n.push_back(n);
+        stats->edge_wl.push_back(edge.GetWL(fpu));
+        stats->edge_d.push_back(edge.GetD(0.0f));
+        const Node* cn = edge.node();
+        if (cn && cn->Index() < root_hp_stats_.size() &&
+            root_hp_stats_[cn->Index()].n_new > 0) {
+          const auto& rt = root_hp_stats_[cn->Index()];
+          stats->edge_n_new.push_back(rt.n_new);
+          stats->edge_wl_mean.push_back(rt.wl_mean);
+          stats->edge_wl_dw.push_back(rt.wl_dw);
+          stats->edge_ema_fast.push_back(rt.ema_fast);
+        } else {
+          stats->edge_n_new.push_back(0);
+          stats->edge_wl_mean.push_back(edge.GetWL(fpu));
+          stats->edge_wl_dw.push_back(edge.GetWL(fpu));
+          stats->edge_ema_fast.push_back(edge.GetWL(fpu));
+        }
+        if (n > 0 && edge.IsTerminal() && edge.GetWL(0.0f) > 0.0f) {
+          stats->win_found = true;
+        }
+        if (n > 0 && edge.IsTerminal() && edge.GetWL(0.0f) < 0.0f) {
+          stats->num_losing_edges += 1;
+        }
+        if (n > 0 && edge.IsTerminal() && edge.GetWL(0.0f) == 1.0f &&
+            !edge.IsTbTerminal()) {
+          stats->mate_depth =
+              std::min(stats->mate_depth,
+                       static_cast<int>(std::round(edge.GetM(0.0f))) / 2 + 1);
+        }
 
-      // If game is resignable, no need for moving quicker. This allows
-      // proving mate when losing anyway for better score output.
-      // Hardcoded resign threshold, because there is no available parameter.
-      if (n > 0 && q > -0.98f) {
-        stats->may_resign = false;
-      }
-      if (max_n < n) {
-        max_n = n;
-        max_n_has_max_q_plus_m = false;
-      }
-      if (max_q_plus_m <= q_plus_m) {
-        max_n_has_max_q_plus_m = (max_n == n);
-        max_q_plus_m = q_plus_m;
+        // If game is resignable, no need for moving quicker. This allows
+        // proving mate when losing anyway for better score output.
+        // Hardcoded resign threshold, because there is no available parameter.
+        if (n > 0 && q > -0.98f) {
+          stats->may_resign = false;
+        }
+        if (max_n < n) {
+          max_n = n;
+          max_n_has_max_q_plus_m = false;
+        }
+        if (max_q_plus_m <= q_plus_m) {
+          max_n_has_max_q_plus_m = (max_n == n);
+          max_q_plus_m = q_plus_m;
+        }
       }
     }
     if (!max_n_has_max_q_plus_m) {
@@ -2337,6 +2362,40 @@ void SearchWorker::DoBackupUpdateSingleNode(
     update_parent_bounds =
         update_parent_bounds && p != search_->root_node_ && !pl->IsTerminal() &&
         MaybeSetBounds(p, m, &n_to_fix, &v_delta, &d_delta, &m_delta);
+
+    // Track root-child-only HPv3.5 stats (0 bytes per Node / LowNode, exact
+    // root POV).
+    if (p == search_->root_node_) {
+      Mutex::Lock hp_lock(search_->root_hp_mutex_);
+      const uint16_t eidx = n->Index();
+      if (eidx >= search_->root_hp_stats_.size()) {
+        search_->root_hp_stats_.resize(
+            std::max<size_t>(search_->root_node_->GetNumEdges(), eidx + 1));
+      }
+      auto& rt = search_->root_hp_stats_[eidx];
+      const float mv = static_cast<float>(node_to_process.multivisit);
+      const float vf = static_cast<float>(v);
+      const float rel_d = (path.size() > 2)
+                              ? static_cast<float>(path.size() - 2)
+                              : 0.0f;
+      const float w_d = 1.0f + rel_d;
+      if (rt.n_new == 0) {
+        rt.n_new = node_to_process.multivisit;
+        rt.wl_mean = vf;
+        rt.ema_fast = vf;
+        rt.w_dw = mv * w_d;
+        rt.wl_dw = vf;
+      } else {
+        rt.n_new += node_to_process.multivisit;
+        rt.wl_mean += mv * (vf - rt.wl_mean) / static_cast<float>(rt.n_new);
+        const float af = std::min(
+            1.0f, mv * std::max(0.005f,
+                                3.0f / (static_cast<float>(rt.n_new) + 2.0f)));
+        rt.ema_fast += af * (vf - rt.ema_fast);
+        rt.w_dw += mv * w_d;
+        rt.wl_dw += (mv * w_d / rt.w_dw) * (vf - rt.wl_dw);
+      }
+    }
 
     // Q will be flipped for opponent.
     v = -v;
