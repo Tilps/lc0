@@ -104,8 +104,8 @@ constexpr float kQShiftMax = 0.80f;
 // Every parameter can be overridden via --time-manager=legacy(key=value,...).
 struct AdaptiveTimeParams {
   explicit AdaptiveTimeParams(const OptionsDict& params)
-      : init_log_pace(params.GetOrDefault<float>("init-log-pace", 0.80f)),
-        pace_rate(params.GetOrDefault<float>("pace-rate", 0.09f)),
+      : init_log_pace(params.GetOrDefault<float>("init-log-pace", 1.00f)),
+        pace_rate(params.GetOrDefault<float>("pace-rate", 0.12f)),
         min_log_pace(params.GetOrDefault<float>("min-log-pace", -0.40f)),
         max_log_pace(params.GetOrDefault<float>("max-log-pace", 1.85f)),
         min_pace_ratio(params.GetOrDefault<float>("min-pace-ratio", 0.10f)),
@@ -117,7 +117,7 @@ struct AdaptiveTimeParams {
         repeating_tc_guard_moves(
             params.GetOrDefault<int>("repeating-tc-guard-moves", 3)),
         sp_tolerance_fraction(
-            params.GetOrDefault<float>("sp-tolerance-fraction", 0.25f)),
+            params.GetOrDefault<float>("sp-tolerance-fraction", 0.08f)),
         sp_min_tolerance_ms(
             params.GetOrDefault<int>("sp-min-tolerance-ms", 10)),
         sp_max_tolerance_ms(
