@@ -109,9 +109,11 @@ class Search {
   // Returns a child with most visits, with or without temperature.
   // NoTemperature is safe to use on non-extended nodes, while WithTemperature
   // accepts only nodes with at least 1 visited child.
-  EdgeAndNode GetBestChildNoTemperature(Node* parent, int depth) const;
-  std::vector<EdgeAndNode> GetBestChildrenNoTemperature(Node* parent, int count,
-                                                        int depth) const;
+  EdgeAndNode GetBestChildNoTemperature(Node* parent, int depth,
+                                        bool allow_fresh_override = true) const;
+  std::vector<EdgeAndNode> GetBestChildrenNoTemperature(
+      Node* parent, int count, int depth,
+      bool allow_fresh_override = true) const;
   EdgeAndNode GetBestRootChildWithTemperature(float temperature) const;
 
   int64_t GetTimeSinceStart() const;
@@ -180,6 +182,9 @@ class Search {
   const MoveList searchmoves_;
   const std::chrono::steady_clock::time_point start_time_;
   int64_t initial_visits_;
+  // Root child visit counts at search start, used to measure per-move fresh
+  // visits for abandoned tree-reuse leader override (immutable after ctor).
+  std::vector<std::pair<Move, uint32_t>> root_init_visits_;
   // root_is_in_dtz_ must be initialized before root_move_filter_.
   bool root_is_in_dtz_ = false;
   // tb_hits_ must be initialized before root_move_filter_.

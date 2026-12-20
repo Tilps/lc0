@@ -529,6 +529,23 @@ const OptionId BaseSearchParams::kGarbageCollectionDelayId{
     "garbage-collection-delay", "GarbageCollectionDelay",
     "The percentage of expected move time until garbage collection start. "
     "Delay lets search find transpositions to freed search tree branches."};
+const OptionId BaseSearchParams::kFreshVisitReadoutMinShareId{
+    "fresh-visit-readout-min-share", "FreshVisitReadoutMinShare",
+    "Minimum fraction of this move's fresh root visits a non-terminal "
+    "challenger must receive to override an abandoned tree-reuse leader. "
+    "Set to 0 to disable."};
+const OptionId BaseSearchParams::kFreshVisitReadoutMaxLeaderShareId{
+    "fresh-visit-readout-max-leader-share", "FreshVisitReadoutMaxLeaderShare",
+    "Maximum fraction of this move's fresh root visits the most-visited root "
+    "edge may receive to be considered abandoned."};
+const OptionId BaseSearchParams::kFreshVisitReadoutMinQMarginId{
+    "fresh-visit-readout-min-q-margin", "FreshVisitReadoutMinQMargin",
+    "Minimum Q advantage (draw-score adjusted) a dominant fresh-visit "
+    "challenger must hold over the most-visited root edge to override it."};
+const OptionId BaseSearchParams::kFreshVisitReadoutMinNodesId{
+    "fresh-visit-readout-min-nodes", "FreshVisitReadoutMinNodes",
+    "Minimum fresh visits on both the current move and the challenger edge "
+    "before fresh-visit root readout override may trigger."};
 
 const OptionId SearchParams::kMaxPrefetchBatchId{
     "max-prefetch", "MaxPrefetch",
@@ -631,6 +648,12 @@ void BaseSearchParams::Populate(OptionsParser* options) {
   options->Add<FloatOption>(kUCIRatingAdvId, -10000.0f, 10000.0f) = 0.0f;
   options->Add<BoolOption>(kSearchSpinBackoffId) = false;
   options->Add<FloatOption>(kGarbageCollectionDelayId, 0.0f, 100.0f) = 10.0f;
+  options->Add<FloatOption>(kFreshVisitReadoutMinShareId, 0.0f, 1.0f) = 0.65f;
+  options->Add<FloatOption>(kFreshVisitReadoutMaxLeaderShareId, 0.0f, 1.0f) =
+      0.10f;
+  options->Add<FloatOption>(kFreshVisitReadoutMinQMarginId, 0.0f, 2.0f) =
+      0.015f;
+  options->Add<IntOption>(kFreshVisitReadoutMinNodesId, 1, 1000000) = 64;
 }
 
 void SearchParams::Populate(OptionsParser* options) {
@@ -725,7 +748,15 @@ BaseSearchParams::BaseSearchParams(const OptionsDict& options)
       kMaxCollisionVisitsScalingPower(
           options.Get<float>(kMaxCollisionVisitsScalingPowerId)),
       kSearchSpinBackoff(options_.Get<bool>(kSearchSpinBackoffId)),
-      kGarbageCollectionDelay(options_.Get<float>(kGarbageCollectionDelayId)) {}
+      kGarbageCollectionDelay(options_.Get<float>(kGarbageCollectionDelayId)),
+      kFreshVisitReadoutMinShare(
+          options.Get<float>(kFreshVisitReadoutMinShareId)),
+      kFreshVisitReadoutMaxLeaderShare(
+          options.Get<float>(kFreshVisitReadoutMaxLeaderShareId)),
+      kFreshVisitReadoutMinQMargin(
+          options.Get<float>(kFreshVisitReadoutMinQMarginId)),
+      kFreshVisitReadoutMinNodes(
+          options.Get<int>(kFreshVisitReadoutMinNodesId)) {}
 
 SearchParams::SearchParams(const OptionsDict& options)
     : BaseSearchParams(options),

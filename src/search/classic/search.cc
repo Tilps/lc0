@@ -196,6 +196,14 @@ Search::Search(const NodeTree& tree, Backend* backend,
                            : ContemptMode::WHITE;
     }
   }
+  if (params_.GetFreshVisitReadoutMinShare() > 0.0f &&
+      root_node_->GetN() > 0 && root_node_->HasChildren()) {
+    for (const auto& edge : root_node_->Edges()) {
+      if (edge.GetN() > 0) {
+        root_init_visits_.emplace_back(edge.GetMove(), edge.GetN());
+      }
+    }
+  }
 }
 
 namespace {
@@ -724,9 +732,8 @@ void Search::EnsureBestMoveKnown() REQUIRES(nodes_mutex_)
 }
 
 // Returns @count children with most visits.
-std::vector<EdgeAndNode> Search::GetBestChildrenNoTemperature(Node* parent,
-                                                              int count,
-                                                              int depth) const {
+std::vector<EdgeAndNode> Search::GetBestChildrenNoTemperature(
+    Node* parent, int count, int depth, bool allow_fresh_override) const {
   // Even if Edges is populated at this point, its a race condition to access
   // the node, so exit quickly.
   if (parent->GetN() == 0) return {};
@@ -747,36 +754,34 @@ std::vector<EdgeAndNode> Search::GetBestChildrenNoTemperature(Node* parent,
     }
     edges.push_back(edge);
   }
+  // Lists edge types from less desirable to more desirable.
+  enum EdgeRank {
+    kTerminalLoss,
+    kTablebaseLoss,
+    kNonTerminal,  // Non terminal or terminal draw.
+    kTablebaseWin,
+    kTerminalWin,
+  };
+  auto GetEdgeRank = [](const EdgeAndNode& edge) {
+    // This default isn't used as wl only checked for case edge is terminal.
+    const auto wl = edge.GetWL(0.0f);
+    // Not safe to access IsTerminal if GetN is 0.
+    if (edge.GetN() == 0 || !edge.IsTerminal() || !wl) {
+      return kNonTerminal;
+    }
+    if (edge.IsTbTerminal()) {
+      return wl < 0.0 ? kTablebaseLoss : kTablebaseWin;
+    }
+    return wl < 0.0 ? kTerminalLoss : kTerminalWin;
+  };
+
   const auto middle = (static_cast<int>(edges.size()) > count)
                           ? edges.begin() + count
                           : edges.end();
   std::partial_sort(
       edges.begin(), middle, edges.end(),
-      [draw_score](const auto& a, const auto& b) {
+      [draw_score, &GetEdgeRank](const auto& a, const auto& b) {
         // The function returns "true" when a is preferred to b.
-
-        // Lists edge types from less desirable to more desirable.
-        enum EdgeRank {
-          kTerminalLoss,
-          kTablebaseLoss,
-          kNonTerminal,  // Non terminal or terminal draw.
-          kTablebaseWin,
-          kTerminalWin,
-        };
-
-        auto GetEdgeRank = [](const EdgeAndNode& edge) {
-          // This default isn't used as wl only checked for case edge is
-          // terminal.
-          const auto wl = edge.GetWL(0.0f);
-          // Not safe to access IsTerminal if GetN is 0.
-          if (edge.GetN() == 0 || !edge.IsTerminal() || !wl) {
-            return kNonTerminal;
-          }
-          if (edge.IsTbTerminal()) {
-            return wl < 0.0 ? kTablebaseLoss : kTablebaseWin;
-          }
-          return wl < 0.0 ? kTerminalLoss : kTerminalWin;
-        };
 
         // If moves have different outcomes, prefer better outcome.
         const auto a_rank = GetEdgeRank(a);
@@ -805,6 +810,69 @@ std::vector<EdgeAndNode> Search::GetBestChildrenNoTemperature(Node* parent,
         return a.GetM(0.0f) > b.GetM(0.0f);
       });
 
+  // Surgical abandoned-leader root readout: if the top-visited move only leads
+  // from stale tree-reuse visits (receiving almost no fresh visits this move),
+  // while a non-terminal challenger captured the overwhelming share of fresh
+  // visits and holds a clear Q advantage, promote that challenger to rank 0.
+  const float min_share = params_.GetFreshVisitReadoutMinShare();
+  if (allow_fresh_override && parent == root_node_ && depth == 0 &&
+      min_share > 0.0f && !root_init_visits_.empty() && edges.size() >= 2 &&
+      edges[0].GetN() > 0 && !edges[0].IsTerminal() &&
+      GetEdgeRank(edges[0]) == kNonTerminal) {
+    auto get_init_n = [this](Move m) -> uint32_t {
+      for (const auto& kv : root_init_visits_) {
+        if (kv.first == m) return kv.second;
+      }
+      return 0;
+    };
+    const uint32_t min_fresh =
+        static_cast<uint32_t>(std::max(1, params_.GetFreshVisitReadoutMinNodes()));
+    uint64_t sum_fresh = 0;
+    for (const auto& edge : edges) {
+      const uint32_t n_cur = edge.GetN();
+      const uint32_t n_init = get_init_n(edge.GetMove());
+      if (n_cur > n_init) sum_fresh += (n_cur - n_init);
+    }
+    if (sum_fresh >= min_fresh) {
+      const uint32_t lead_n = edges[0].GetN();
+      const uint32_t lead_init = get_init_n(edges[0].GetMove());
+      const uint32_t lead_fresh =
+          (lead_n > lead_init) ? (lead_n - lead_init) : 0;
+      const double lead_share =
+          static_cast<double>(lead_fresh) / static_cast<double>(sum_fresh);
+      if (lead_share <=
+          static_cast<double>(params_.GetFreshVisitReadoutMaxLeaderShare())) {
+        const float lead_q = edges[0].GetQ(0.0f, draw_score);
+        const float min_q_margin = params_.GetFreshVisitReadoutMinQMargin();
+        size_t best_idx = 0;
+        uint32_t best_fresh = 0;
+        for (size_t i = 1; i < edges.size(); ++i) {
+          const auto& cand = edges[i];
+          if (cand.GetN() == 0 || cand.IsTerminal() ||
+              GetEdgeRank(cand) != kNonTerminal) {
+            continue;
+          }
+          const uint32_t c_n = cand.GetN();
+          const uint32_t c_init = get_init_n(cand.GetMove());
+          const uint32_t c_fresh = (c_n > c_init) ? (c_n - c_init) : 0;
+          if (c_fresh < min_fresh) continue;
+          const double c_share =
+              static_cast<double>(c_fresh) / static_cast<double>(sum_fresh);
+          if (c_share >= static_cast<double>(min_share) &&
+              cand.GetQ(0.0f, draw_score) - lead_q >= min_q_margin &&
+              c_fresh > best_fresh) {
+            best_fresh = c_fresh;
+            best_idx = i;
+          }
+        }
+        if (best_idx > 0) {
+          std::rotate(edges.begin(), edges.begin() + best_idx,
+                      edges.begin() + best_idx + 1);
+        }
+      }
+    }
+  }
+
   if (count < static_cast<int>(edges.size())) {
     edges.resize(count);
   }
@@ -812,8 +880,10 @@ std::vector<EdgeAndNode> Search::GetBestChildrenNoTemperature(Node* parent,
 }
 
 // Returns a child with most visits.
-EdgeAndNode Search::GetBestChildNoTemperature(Node* parent, int depth) const {
-  auto res = GetBestChildrenNoTemperature(parent, 1, depth);
+EdgeAndNode Search::GetBestChildNoTemperature(Node* parent, int depth,
+                                              bool allow_fresh_override) const {
+  auto res =
+      GetBestChildrenNoTemperature(parent, 1, depth, allow_fresh_override);
   return res.empty() ? EdgeAndNode() : res.front();
 }
 
@@ -2242,8 +2312,8 @@ void SearchWorker::DoBackupUpdateSingleNode(
       if (n->MakeSolid() && n == search_->root_node_) {
         // If we make the root solid, the current_best_edge_ becomes invalid and
         // we should repopulate it.
-        search_->current_best_edge_ =
-            search_->GetBestChildNoTemperature(search_->root_node_, 0);
+        search_->current_best_edge_ = search_->GetBestChildNoTemperature(
+            search_->root_node_, 0, /*allow_fresh_override=*/false);
       }
     }
 
@@ -2275,8 +2345,8 @@ void SearchWorker::DoBackupUpdateSingleNode(
         ((old_update_parent_bounds && n->IsTerminal()) ||
          (n != search_->current_best_edge_.node() &&
           search_->current_best_edge_.GetN() <= n->GetN()))) {
-      search_->current_best_edge_ =
-          search_->GetBestChildNoTemperature(search_->root_node_, 0);
+      search_->current_best_edge_ = search_->GetBestChildNoTemperature(
+          search_->root_node_, 0, /*allow_fresh_override=*/false);
     }
   }
   search_->total_playouts_ += node_to_process.multivisit;

@@ -162,6 +162,18 @@ class BaseSearchParams {
   float GetGarbageCollectionDelay() const {
     return kGarbageCollectionDelay;
   }
+  float GetFreshVisitReadoutMinShare() const {
+    return kFreshVisitReadoutMinShare;
+  }
+  float GetFreshVisitReadoutMaxLeaderShare() const {
+    return kFreshVisitReadoutMaxLeaderShare;
+  }
+  float GetFreshVisitReadoutMinQMargin() const {
+    return kFreshVisitReadoutMinQMargin;
+  }
+  int GetFreshVisitReadoutMinNodes() const {
+    return kFreshVisitReadoutMinNodes;
+  }
 
   // Search parameter IDs.
   static const OptionId kMiniBatchSizeId;
@@ -231,6 +243,10 @@ class BaseSearchParams {
   static const OptionId kUCIRatingAdvId;
   static const OptionId kSearchSpinBackoffId;
   static const OptionId kGarbageCollectionDelayId;
+  static const OptionId kFreshVisitReadoutMinShareId;
+  static const OptionId kFreshVisitReadoutMaxLeaderShareId;
+  static const OptionId kFreshVisitReadoutMinQMarginId;
+  static const OptionId kFreshVisitReadoutMinNodesId;
 
  protected:
   const OptionsDict& options_;
@@ -290,6 +306,10 @@ class BaseSearchParams {
   const float kMaxCollisionVisitsScalingPower;
   const bool kSearchSpinBackoff;
   const float kGarbageCollectionDelay;
+  const float kFreshVisitReadoutMinShare;
+  const float kFreshVisitReadoutMaxLeaderShare;
+  const float kFreshVisitReadoutMinQMargin;
+  const int kFreshVisitReadoutMinNodes;
 };
 
 class SearchParams : public BaseSearchParams {
