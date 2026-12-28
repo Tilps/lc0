@@ -2238,8 +2238,11 @@ bool SearchWorker::MaybeAdjustForTerminalOrTransposition(
   }
 
   // Use information from transposition or a new terminal.
+  // Allow a small tolerance for double/float accumulation drift so non-transposed
+  // paths do not spuriously trigger transposition adjustment.
+  constexpr double kWeightEpsilon = 1e-5;
   if (nl->IsTransposition() || nl->IsTerminal() ||
-      n->GetWeight() + avg_weight < nl->GetWeight()) {
+      n->GetWeight() + avg_weight + kWeightEpsilon < nl->GetWeight()) {
     // Adapt information from low node to node by flipping Q sign, bounds,
     // result and incrementing m.
     v = -nl->GetWL();
