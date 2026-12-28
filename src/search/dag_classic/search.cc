@@ -1769,14 +1769,14 @@ void SearchWorker::PickNodesToExtendTask(
           (full_path.size() % 2 == 0) ? odd_draw_score : even_draw_score;
       m_evaluator.SetParent(node);
       float visited_pol = 0.0f;
-      uint32_t leader_n = 0;
+      float leader_n = 0.0f;
       float leader_q = -2.0f;
       for (Node* child : node->VisitedNodes()) {
         int index = child->Index();
         visited_pol += child->GetP();
         float q = child->GetQ(draw_score);
         current_util[index] = q + m_evaluator.GetMUtility(child, q);
-        const uint32_t cn = child->GetN();
+        const float cn = child->GetN();
         if (cn > leader_n) {
           leader_n = cn;
           leader_q = q;
