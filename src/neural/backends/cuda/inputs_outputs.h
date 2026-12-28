@@ -49,6 +49,16 @@ inline float FromType(half src) {
   return FP16toFP32(temp);
 }
 
+#if LC0_CUDA_BF16_SUPPORTED
+inline void ToType(__nv_bfloat16& dst, float src) {
+  dst = __float2bfloat16(src);
+}
+
+inline float FromType(__nv_bfloat16 src) {
+  return __bfloat162float(src);
+}
+#endif
+
 template <typename DataType>
 struct CudaGraphCapture;
 
@@ -73,7 +83,7 @@ template <typename DataType>
 struct InputsOutputs {
   InputsOutputs(unsigned maxBatchSize, bool wdl, bool wdl_err, bool moves_left,
                 size_t tensor_mem_size = 0, size_t scratch_size = 0,
-                bool cublasDisableTensorCores = false) {
+                [[maybe_unused]] bool cublasDisableTensorCores = false) {
     ReportCUDAErrors(cudaHostAlloc(
         &input_masks_mem_, maxBatchSize * kInputPlanes * sizeof(uint64_t),
         cudaHostAllocMapped));
@@ -162,13 +172,13 @@ struct InputsOutputs {
       }
       ReportCUBLASErrors(cublasCreate(&cublas_));
 #if !defined(USE_HIP)
-      // No hipBLAS equivalent for the TF32/tensor-op math-mode toggle; hipBLAS
-      // picks its default precision (see network_cuda.cc constructor).
-      ReportCUBLASErrors(cublasSetMathMode(
-          cublas_, cublasDisableTensorCores ? CUBLAS_PEDANTIC_MATH
-                                            : CUBLAS_TENSOR_OP_MATH));
-#else
-      (void)cublasDisableTensorCores;
+      // See CudaNetwork constructor in network_cuda.cc.
+      if (cublasDisableTensorCores)
+        ReportCUBLASErrors(cublasSetMathMode(cublas_, CUBLAS_PEDANTIC_MATH));
+#if CUDART_VERSION < 11010
+      else
+        ReportCUBLASErrors(cublasSetMathMode(cublas_, CUBLAS_TENSOR_OP_MATH));
+#endif
 #endif
       ReportCUBLASErrors(cublasSetStream(cublas_, compute_stream_));
     } else {
