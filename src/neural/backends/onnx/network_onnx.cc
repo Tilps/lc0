@@ -928,6 +928,7 @@ OnnxNetwork::OnnxNetwork(const WeightsFile& file, const OptionsDict& opts,
   if (md.has_output_err()) {
     error_head_ = outputs_.size();
     outputs_.emplace_back(md.output_err());
+    capabilities_.has_err = true;
   }
   uint64_t hash = 0;
   if (provider == OnnxProvider::TRT) {

@@ -644,6 +644,7 @@ class CudaNetwork : public Network {
         const MultiHeadWeights::ValueHead& st_head =
             weights.value_heads.at("st");
         wdl_err_ = st_head.ip_val_err_b.size() > 0;
+        capabilities_.has_err = wdl_err_;
         if (wdl_err_) {
           auto value_err = std::make_unique<ValueHead<DataType>>(
               lastlayer, st_head, scratch_mem_, attn_body_, wdl_, true, act,
@@ -1202,7 +1203,7 @@ class CudaNetwork : public Network {
   }
 
  private:
-  const NetworkCapabilities capabilities_;
+  NetworkCapabilities capabilities_;
   int gpu_id_;
   int l2_cache_size_;
   int opt_batch_size_;

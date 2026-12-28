@@ -227,7 +227,9 @@ class SearchWorker {
       : search_(search),
         history_(search_->played_history_),
         params_(params),
-        moves_left_support_(search_->backend_attributes_.has_mlh) {
+        moves_left_support_(search_->backend_attributes_.has_mlh),
+        use_uncertainty_weighting_(params_.GetUseUncertaintyWeighting() &&
+                                   search_->backend_attributes_.has_err) {
     task_workers_ = params.GetTaskWorkersPerSearchWorker();
     if (task_workers_ < 0) {
       if (search_->backend_attributes_.runs_on_cpu) {
@@ -529,6 +531,7 @@ class SearchWorker {
   int number_out_of_order_ = 0;
   const SearchParams& params_;
   const bool moves_left_support_;
+  const bool use_uncertainty_weighting_;
   classic::IterationStats iteration_stats_;
   classic::StoppersHints latest_time_manager_hints_;
 

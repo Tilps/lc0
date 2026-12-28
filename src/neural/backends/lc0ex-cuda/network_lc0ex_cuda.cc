@@ -288,6 +288,7 @@ BackendAttributes MakeBackendAttributes(const WeightsFile& weights) {
       .has_mlh =
           format.moves_left() != pblczero::NetworkFormat::MOVES_LEFT_NONE,
       .has_wdl = format.output() == pblczero::NetworkFormat::OUTPUT_WDL,
+      .has_err = false,
       .runs_on_cpu = false,
       .suggested_num_search_threads = 2,
       .recommended_batch_size = 0,
@@ -597,6 +598,9 @@ void Lc0exCudaBackendComputation::ComputeBlocking() {
     }
     if (entry.result.m) {
       *entry.result.m = mlh.empty() ? 0.0f : mlh[sample];
+    }
+    if (entry.result.e) {
+      *entry.result.e = 0.0f;
     }
   }
 }

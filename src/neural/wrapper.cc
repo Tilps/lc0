@@ -58,6 +58,7 @@ class NetworkAsBackend : public Backend {
     const NetworkCapabilities& caps = network_->GetCapabilities();
     attrs_.has_mlh = caps.has_mlh();
     attrs_.has_wdl = caps.has_wdl();
+    attrs_.has_err = caps.has_err;
     attrs_.runs_on_cpu = network_->IsCpu();
     attrs_.suggested_num_search_threads = network_->GetThreads();
     attrs_.recommended_batch_size = network_->GetMiniBatchSize();

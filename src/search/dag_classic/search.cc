@@ -1004,7 +1004,7 @@ void Search::PopulateCommonIterationStats(classic::IterationStats* stats) {
     const float fpu =
         GetFpu(params_, root_node_, /* is_root_node */ true, draw_score);
     float max_q_plus_m = -1000;
-    uint64_t max_n = 0;
+    float max_n = 0.0f;
     bool max_n_has_max_q_plus_m = true;
     const auto m_evaluator = backend_attributes_.has_mlh
                                  ? MEvaluator(params_, root_node_)
@@ -1014,7 +1014,9 @@ void Search::PopulateCommonIterationStats(classic::IterationStats* stats) {
       const auto q = edge.GetQ(fpu, draw_score);
       const auto m = m_evaluator.GetMUtility(edge, q);
       const auto q_plus_m = q + m;
-      stats->edge_n.push_back(n);
+      stats->edge_n.push_back(
+          n > 0.0f ? std::max<uint32_t>(1, static_cast<uint32_t>(std::lround(n)))
+                   : 0);
       stats->edge_wl.push_back(edge.GetWL(fpu));
       stats->edge_d.push_back(edge.GetD(0.0f));
       if (n > 0 && edge.IsTerminal() && edge.GetWL(0.0f) > 0.0f) {
@@ -2174,7 +2176,7 @@ void SearchWorker::FetchSingleNodeResult(NodeToProcess* node_to_process) {
   };
   wdl_rescale();
   auto& eval = *node_to_process->eval.get();
-  if (params_.GetUseUncertaintyWeighting()) {
+  if (use_uncertainty_weighting_) {
     assert(eval.e >= 0.0f);
     assert(eval.e <= 1.0f);
     const float e = std::sqrt(eval.e);
@@ -2322,7 +2324,7 @@ void SearchWorker::DoBackupUpdateSingleNode(
   float d_delta = 0.0f;
   float m_delta = 0.0f;
 
-  float avg_weight = params_.GetUseUncertaintyWeighting()
+  float avg_weight = use_uncertainty_weighting_
                          ? params_.GetUncertaintyWeightingCap()
                          : 1.0f;
 

@@ -215,7 +215,7 @@ class BlasNetwork : public Network {
   // A cap on the max batch size since it consumes a lot of memory
   static constexpr auto kHardMaxBatchSize = 2048;
 
-  const NetworkCapabilities capabilities_;
+  NetworkCapabilities capabilities_;
   MultiHeadWeights weights_;
   size_t max_batch_size_;
   int threads_;
@@ -1051,6 +1051,7 @@ BlasNetwork<use_eigen>::BlasNetwork(const WeightsFile& file,
 
   wdl_err_ = weights_.value_heads.contains("st") &&
              weights_.value_heads.at("st").ip_val_err_b.size() > 0;
+  capabilities_.has_err = wdl_err_;
 
   moves_left_ = (nf.moves_left() == NF::MOVES_LEFT_V1) &&
                 options.GetOrDefault<bool>("mlh", true);
