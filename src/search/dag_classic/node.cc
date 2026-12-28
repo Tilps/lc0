@@ -235,6 +235,7 @@ void LowNode::MakeNotTerminal(const Node* node) {
   lower_bound_ = GameResult::BLACK_WON;
   upper_bound_ = GameResult::WHITE_WON;
   weight_ = 0.0;
+  self_weight_ = 0.0f;
   wl_ = 0.0;
   d_ = 0.0;
   m_ = 0.0;

@@ -496,6 +496,7 @@ class LowNode {
       : wl_(p.wl_),
         d_(p.d_),
         m_(p.m_),
+        self_weight_(p.self_weight_),
         num_edges_(p.num_edges_),
         terminal_type_(Terminal::NonTerminal),
         lower_bound_(GameResult::BLACK_WON),
@@ -535,6 +536,7 @@ class LowNode {
     wl_ = eval->q;
     d_ = eval->d;
     m_ = eval->m;
+    self_weight_ = eval->e;
 
     assert(WLDMInvariantsHold());
   }
@@ -547,7 +549,9 @@ class LowNode {
 
   double GetWeight() const { return weight_; }
   float GetN() const { return weight_; }
-  float GetChildrenVisits() const { return weight_ - 1.0; }
+  float GetChildrenVisits() const {
+    return static_cast<float>(std::max(0.0, weight_ - self_weight_));
+  }
 
   // Returns node eval, i.e. average subtree V for non-terminal node and -1/0/1
   // for terminal nodes.
@@ -655,6 +659,8 @@ class LowNode {
   // Estimated remaining plies.
 
   float m_ = 0.0f;
+  // Uncertainty weight contributed by this node's own initial NN evaluation.
+  float self_weight_ = 0.0f;
 
   // 2 byte fields.
   // Number of parents.
