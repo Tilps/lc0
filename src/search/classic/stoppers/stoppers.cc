@@ -165,16 +165,24 @@ bool KldGainStopper::ShouldStop(const IterationStats& stats, StoppersHints*) {
   if (new_child_nodes < prev_child_nodes_ + average_interval_) return false;
 
   const auto new_visits = stats.edge_n;
-  if (!prev_visits_.empty()) {
-    double kldgain = 0.0;
-    for (decltype(new_visits)::size_type i = 0; i < new_visits.size(); i++) {
-      double o_p = prev_visits_[i] / prev_child_nodes_;
-      double n_p = new_visits[i] / new_child_nodes;
-      if (prev_visits_[i] != 0) kldgain += o_p * log(o_p / n_p);
-    }
-    if (kldgain / (new_child_nodes - prev_child_nodes_) < min_gain_) {
-      LOGFILE << "Stopping search: KLDGain per node too small.";
-      return true;
+  double new_edge_sum = 0.0;
+  for (auto n : new_visits) new_edge_sum += n;
+  if (!prev_visits_.empty() && new_edge_sum > 0.0) {
+    double prev_edge_sum = 0.0;
+    for (auto n : prev_visits_) prev_edge_sum += n;
+    if (prev_edge_sum > 0.0) {
+      double kldgain = 0.0;
+      for (decltype(new_visits)::size_type i = 0; i < new_visits.size(); i++) {
+        if (prev_visits_[i] != 0 && new_visits[i] != 0) {
+          double o_p = prev_visits_[i] / prev_edge_sum;
+          double n_p = new_visits[i] / new_edge_sum;
+          kldgain += o_p * log(o_p / n_p);
+        }
+      }
+      if (kldgain / (new_child_nodes - prev_child_nodes_) < min_gain_) {
+        LOGFILE << "Stopping search: KLDGain per node too small.";
+        return true;
+      }
     }
   }
   prev_visits_ = new_visits;
@@ -266,9 +274,11 @@ bool SmartPruningStopper::ShouldStop(const IterationStats& stats,
     }
   }
 
-  if (remaining_playouts < (largest_n - second_largest_n)) {
+  if (remaining_playouts * stats.avg_visit_weight <
+      (largest_n - second_largest_n)) {
     LOGFILE << std::fixed << remaining_playouts
-            << " playouts remaining. Best move has " << largest_n
+            << " playouts remaining (avg weight " << stats.avg_visit_weight
+            << "). Best move has " << largest_n
             << " visits, second best -- " << second_largest_n
             << ". Difference is " << (largest_n - second_largest_n)
             << ", so stopping the search after "

@@ -208,7 +208,8 @@ Search::Search(const NodeTree& tree, Backend* backend,
       params_(options),
       searchmoves_(searchmoves),
       start_time_(start_time),
-      initial_visits_(root_node_->GetN()),
+      initial_visits_(std::lround(root_node_->GetWeight())),
+      initial_weight_(root_node_->GetWeight()),
       root_move_filter_(MakeRootMoveFilter(
           searchmoves_, syzygy_tb_, played_history_,
           params_.GetSyzygyFastPlay(), &tb_hits_, &root_is_in_dtz_)),
@@ -988,6 +989,7 @@ void Search::PopulateCommonIterationStats(classic::IterationStats* stats) {
   stats->total_nodes = total_playouts_ + initial_visits_;
   stats->nodes_since_movestart = total_playouts_;
   stats->batches_since_movestart = total_batches_;
+  stats->avg_visit_weight = GetEstimatedAvgWeight();
   stats->average_depth = cum_depth_ / (total_playouts_ ? total_playouts_ : 1);
   stats->edge_n.clear();
   stats->edge_wl.clear();
@@ -1696,6 +1698,8 @@ void SearchWorker::PickNodesToExtendTask(
   const float best_node_n = search_->current_best_edge_.GetN();
 
   bool is_root_node = node == search_->root_node_;
+  const float estimated_avg_weight =
+      is_root_node ? search_->GetEstimatedAvgWeight() : 1.0f;
   [[maybe_unused]] const bool starting_from_root = is_root_node;
   const float even_draw_score = search_->GetDrawScore(false);
   const float odd_draw_score = search_->GetDrawScore(true);
@@ -1845,7 +1849,8 @@ void SearchWorker::PickNodesToExtendTask(
             // retrieved. To ensure we have at least one node to expand, always
             // include current best node.
             if (cur_iters[idx] != search_->current_best_edge_ &&
-                latest_time_manager_hints_.GetEstimatedRemainingPlayouts() <
+                latest_time_manager_hints_.GetEstimatedRemainingPlayouts() *
+                        estimated_avg_weight <
                     best_node_n - cur_iters[idx].GetN()) {
               continue;
             }

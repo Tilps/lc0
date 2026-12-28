@@ -168,6 +168,19 @@ class Search {
   Mutex threads_mutex_;
   std::vector<std::thread> threads_ GUARDED_BY(threads_mutex_);
 
+  // Returns estimated average uncertainty weight per playout for this search.
+  float GetEstimatedAvgWeight() const REQUIRES_SHARED(nodes_mutex_) {
+    if (!params_.GetUseUncertaintyWeighting() || !backend_attributes_.has_err) {
+      return 1.0f;
+    }
+    constexpr double kPriorPlayouts = 32.0;
+    const double added_weight =
+        std::max(0.0, root_node_->GetWeight() - initial_weight_);
+    return static_cast<float>(
+        (kPriorPlayouts + added_weight) /
+        (kPriorPlayouts + static_cast<double>(total_playouts_)));
+  }
+
   Node* root_node_;
   TranspositionTable* tt_;
   SyzygyTablebase* syzygy_tb_;
@@ -180,6 +193,7 @@ class Search {
   const MoveList searchmoves_;
   const std::chrono::steady_clock::time_point start_time_;
   int64_t initial_visits_;
+  const double initial_weight_;
   // root_is_in_dtz_ must be initialized before root_move_filter_.
   bool root_is_in_dtz_ = false;
   // tb_hits_ must be initialized before root_move_filter_.

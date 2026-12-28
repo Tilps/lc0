@@ -46,6 +46,7 @@ struct IterationStats {
   int64_t total_nodes = 0;
   int64_t nodes_since_movestart = 0;
   int64_t batches_since_movestart = 0;
+  float avg_visit_weight = 1.0f;
   int average_depth = 0;
   int mate_depth = std::numeric_limits<int>::max();
   std::vector<uint32_t> edge_n;
