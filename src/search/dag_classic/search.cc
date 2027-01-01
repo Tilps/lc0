@@ -1401,10 +1401,16 @@ void SearchWorker::GatherMinibatch() {
   // Gather nodes to process in the current batch.
   // If we had too many nodes out of order, also interrupt the iteration so
   // that search can exit.
+  int collision_iters = 0;
+  const int max_collision_iters = params_.GetMaxCollisionIterations();
   while (minibatch_size < target_minibatch_size_ &&
          number_out_of_order_ < max_out_of_order_) {
     // If there's something to process without touching slow neural net, do it.
     if (minibatch_size > 0 && computation_->UsedBatchSize() == 0) return;
+    if (max_collision_iters > 0 && collision_iters >= max_collision_iters &&
+        computation_->UsedBatchSize() > 0) {
+      return;
+    }
 
     // If there is backend work to be done, and the backend is idle - exit
     // immediately.
@@ -1505,10 +1511,12 @@ void SearchWorker::GatherMinibatch() {
     }
 
     // Check for stop at the end so we have at least one node.
+    bool had_kept_collision = false;
     for (size_t i = new_start; i < minibatch_.size(); i++) {
       auto& picked_node = minibatch_[i];
 
       if (picked_node.IsCollision()) {
+        had_kept_collision = true;
         // Check to see if we can upsize the collision to exit sooner.
         if (picked_node.maxvisit > 0 &&
             collisions_left > picked_node.multivisit) {
@@ -1523,6 +1531,9 @@ void SearchWorker::GatherMinibatch() {
         if ((collisions_left -= picked_node.multivisit) <= 0) return;
         if (search_->stop_.load(std::memory_order_acquire)) return;
       }
+    }
+    if (had_kept_collision) {
+      ++collision_iters;
     }
   }
 }

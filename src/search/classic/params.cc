@@ -514,6 +514,14 @@ const OptionId BaseSearchParams::kMaxCollisionVisitsScalingEndId{
 const OptionId BaseSearchParams::kMaxCollisionVisitsScalingPowerId{
     "max-collision-visits-scaling-power", "MaxCollisionVisitsScalingPower",
     "Power to apply to the interpolation between 1 and max to make it curved."};
+const OptionId BaseSearchParams::kMaxCollisionIterationsId{
+    {.long_flag = "max-collision-iterations",
+     .uci_option = "MaxCollisionIterations",
+     .help_text =
+         "Maximum number of non-out-of-order gather iterations with collisions "
+         "allowed per minibatch before sending already-gathered NN work to the "
+         "backend. Set to 0 to disable.",
+     .visibility = OptionId::kProOnly}};
 const OptionId BaseSearchParams::kUCIOpponentId{
     "", "UCI_Opponent",
     "UCI option used by the GUI to pass the name and other information about "
@@ -614,6 +622,7 @@ void BaseSearchParams::Populate(OptionsParser* options) {
       145000;
   options->Add<FloatOption>(kMaxCollisionVisitsScalingPowerId, 0.01, 100) =
       1.25;
+  options->Add<IntOption>(kMaxCollisionIterationsId, 0, 10000) = 8;
   options->Add<BoolOption>(kOutOfOrderEvalId) = true;
   options->Add<FloatOption>(kMaxOutOfOrderEvalsFactorId, 0.0f, 100.0f) = 2.4f;
   options->Add<BoolOption>(kStickyEndgamesId) = true;
@@ -765,6 +774,7 @@ BaseSearchParams::BaseSearchParams(const OptionsDict& options)
           options.Get<int>(kMaxCollisionVisitsScalingEndId)),
       kMaxCollisionVisitsScalingPower(
           options.Get<float>(kMaxCollisionVisitsScalingPowerId)),
+      kMaxCollisionIterations(options.Get<int>(kMaxCollisionIterationsId)),
       kSearchSpinBackoff(options_.Get<bool>(kSearchSpinBackoffId)),
       kGarbageCollectionDelay(options_.Get<float>(kGarbageCollectionDelayId)),
       kPriorDampBeta(options.Get<float>(kPriorDampBetaId)),

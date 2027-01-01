@@ -157,6 +157,7 @@ class BaseSearchParams {
   float GetMaxCollisionVisitsScalingPower() const {
     return kMaxCollisionVisitsScalingPower;
   }
+  int GetMaxCollisionIterations() const { return kMaxCollisionIterations; }
   bool GetSearchSpinBackoff() const { return kSearchSpinBackoff; }
 
   float GetGarbageCollectionDelay() const {
@@ -232,6 +233,7 @@ class BaseSearchParams {
   static const OptionId kMaxCollisionVisitsScalingStartId;
   static const OptionId kMaxCollisionVisitsScalingEndId;
   static const OptionId kMaxCollisionVisitsScalingPowerId;
+  static const OptionId kMaxCollisionIterationsId;
   static const OptionId kUCIOpponentId;
   static const OptionId kUCIRatingAdvId;
   static const OptionId kSearchSpinBackoffId;
@@ -298,6 +300,7 @@ class BaseSearchParams {
   const int kMaxCollisionVisitsScalingStart;
   const int kMaxCollisionVisitsScalingEnd;
   const float kMaxCollisionVisitsScalingPower;
+  const int kMaxCollisionIterations;
   const bool kSearchSpinBackoff;
   const float kGarbageCollectionDelay;
   const float kPriorDampBeta;
