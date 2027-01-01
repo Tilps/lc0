@@ -111,9 +111,8 @@ class MEvaluator {
   }
 
   // Calculates the utility for favoring shorter wins and longer losses.
-  float GetMUtility(Node* child, float q) const {
+  float GetMUtility(float child_m, float q) const {
     if (!enabled_ || !parent_within_threshold_) return 0.0f;
-    const float child_m = child->GetM();
     float m = std::clamp(m_slope_ * (child_m - parent_m_), -m_cap_, m_cap_);
     m *= FastSign(-q);
     if (q_threshold_ > 0.0f && q_threshold_ < 1.0f) {
@@ -123,6 +122,10 @@ class MEvaluator {
     }
     m *= a_constant_ + a_linear_ * std::abs(q) + a_square_ * q * q;
     return m;
+  }
+
+  float GetMUtility(Node* child, float q) const {
+    return GetMUtility(child->GetM(), q);
   }
 
   float GetMUtility(const EdgeAndNode& child, float q) const {
@@ -1783,11 +1786,34 @@ void SearchWorker::PickNodesToExtendTask(
       float visited_pol = 0.0f;
       float leader_n = 0.0f;
       float leader_q = -2.0f;
+      const bool check_twofold = params_.GetTwoFoldDraws() &&
+                                 full_path.size() >= 4 &&
+                                 history.Last().GetRule50Ply() >= 3;
+      const Edge* low_edges =
+          check_twofold ? node->GetLowNode()->GetEdges() : nullptr;
+      bool has_active_twofold = false;
+      std::array<uint8_t, 256> active_twofold;
       for (Node* child : node->VisitedNodes()) {
         int index = child->Index();
         visited_pol += child->GetP();
         float q = child->GetQ(draw_score);
-        current_util[index] = q + m_evaluator.GetMUtility(child, q);
+        float m_util = m_evaluator.GetMUtility(child, q);
+        if (check_twofold && child->IsRepetition() && !child->IsTerminal()) {
+          history.Append(low_edges[index].GetMove());
+          auto [cr, cm] = GetRepetitions(full_path.size(), history.Last());
+          history.Pop();
+          if (cr >= 1) {
+            if (!has_active_twofold) {
+              std::fill_n(active_twofold.begin(), max_needed, uint8_t{0});
+              has_active_twofold = true;
+            }
+            active_twofold[index] = 1;
+            q = draw_score;
+            m_util = m_evaluator.GetMUtility(
+                cr == 1 ? static_cast<float>(cm + 1) : 1.0f, q);
+          }
+        }
+        current_util[index] = q + m_util;
         const float cn = child->GetN();
         if (cn > leader_n) {
           leader_n = cn;
@@ -1798,8 +1824,13 @@ void SearchWorker::PickNodesToExtendTask(
           GetFpu(params_, node, is_root_node, draw_score, visited_pol);
       bool p_damped = false;
       classic::ApplyPriorDamping(
-          params_, node, node->GetTotalVisits(), leader_n, leader_q, draw_score,
+          params_, node, node->GetTotalVisits(), leader_n, leader_q,
           [](Node* child) { return child->GetP(); },
+          [&](Node* child) {
+            return (has_active_twofold && active_twofold[child->Index()])
+                       ? draw_score
+                       : child->GetQ(draw_score);
+          },
           [&](int idx, float mult) {
             if (!p_damped) {
               std::fill_n(current_p_scale.begin(), max_needed, 1.0f);

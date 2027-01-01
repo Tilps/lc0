@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <utility>
 
 #include "search/classic/params.h"
 #include "utils/fastmath.h"
@@ -36,10 +37,11 @@
 namespace lczero {
 namespace classic {
 
-template <typename NodeT, typename VisitT, typename GetP, typename ScaleP>
+template <typename NodeT, typename VisitT, typename GetP, typename GetQ,
+          typename ScaleP>
 inline void ApplyPriorDamping(const BaseSearchParams& params, NodeT* node,
                               VisitT parent_visits, VisitT leader_n,
-                              float leader_q, float draw_score, GetP&& get_p,
+                              float leader_q, GetP&& get_p, GetQ&& get_q,
                               ScaleP&& scale_p) {
   const float damp_beta = params.GetPriorDampBeta();
   const VisitT damp_min_n = static_cast<VisitT>(params.GetPriorDampMinVisits());
@@ -54,7 +56,7 @@ inline void ApplyPriorDamping(const BaseSearchParams& params, NodeT* node,
   for (NodeT* child : node->VisitedNodes()) {
     const VisitT cn = child->GetN();
     if (cn <= damp_min_n) continue;
-    const float dq_eff = (leader_q - child->GetQ(draw_score)) - damp_margin;
+    const float dq_eff = (leader_q - get_q(child)) - damp_margin;
     if (dq_eff > 0.0f) {
       const float n_ex = static_cast<float>(cn - damp_min_n);
       const float ramp =
@@ -76,6 +78,18 @@ inline void ApplyPriorDamping(const BaseSearchParams& params, NodeT* node,
       }
     }
   }
+}
+
+template <typename NodeT, typename VisitT, typename GetP, typename ScaleP>
+inline void ApplyPriorDamping(const BaseSearchParams& params, NodeT* node,
+                              VisitT parent_visits, VisitT leader_n,
+                              float leader_q, float draw_score, GetP&& get_p,
+                              ScaleP&& scale_p) {
+  ApplyPriorDamping(
+      params, node, parent_visits, leader_n, leader_q,
+      std::forward<GetP>(get_p),
+      [draw_score](NodeT* child) { return child->GetQ(draw_score); },
+      std::forward<ScaleP>(scale_p));
 }
 
 }  // namespace classic
